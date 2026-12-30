@@ -18,9 +18,9 @@
 
 ### Download for Apple silicon
 
-On **macOS 27 or later**, [download Events 1.5.3 for Apple silicon](https://github.com/xuestrange/Events/releases/download/v1.5.3/Events-1.5.3-macOS-arm64.zip), unzip it, and move `Events.app` to Applications. Quit any running copy before replacing it. Open Events from Applications.
+On **macOS 27 or later**, [download Events 1.5.4 for Apple silicon](https://github.com/xuestrange/Events/releases/download/v1.5.4/Events-1.5.4-macOS-arm64.zip), unzip it, and move `Events.app` to Applications. Quit any running copy before replacing it. Open Events from Applications.
 
-The app is ad hoc signed and has not been notarized by Apple. macOS may block the downloaded app. The [release page](https://github.com/xuestrange/Events/releases/tag/v1.5.3) includes a SHA-256 checksum. You can also build a local copy from source.
+The app is ad hoc signed and has not been notarized by Apple. macOS may block the downloaded app. The [release page](https://github.com/xuestrange/Events/releases/tag/v1.5.4) includes a SHA-256 checksum. You can also build a local copy from source.
 
 ### Build from source
 
