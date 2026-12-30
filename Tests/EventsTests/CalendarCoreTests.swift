@@ -60,6 +60,40 @@ struct CalendarCoreTests {
         #expect(groups.count == 2)
     }
 
+    @Test func groupingHandlesSparseRepeatedDaysAndKeepsAgendaOrder() {
+        let days = [date(11, 5, 18), date(11, 3, 10), date(11, 3), date(11, 1)]
+        let events = [
+            event("last", date(11, 5), date(11, 6), allDay: true),
+            event("span", date(10, 31), date(11, 5)),
+            event("skipped", date(11, 4, 12), date(11, 5)),
+            event("point", date(11, 5), date(11, 5)),
+            event("later", date(11, 6), date(11, 7)),
+            event("B", date(11, 3, 23), date(11, 4)),
+            event("A", date(11, 3, 23), date(11, 4)),
+        ]
+        let groups = math.grouped(events, in: days)
+        #expect(groups.count == 3)
+        #expect(groups[date(11, 1)]?.map(\.id) == ["span"])
+        #expect(groups[date(11, 3)]?.map(\.id) == ["span", "A", "B"])
+        #expect(groups[date(11, 5)]?.map(\.id) == ["last", "point"])
+        #expect(math.grouped(events, in: []).isEmpty)
+    }
+
+    @Test func snapshotUsesLocalDaysAndExclusiveRangeEnd() async throws {
+        let range = DateInterval(start: date(3, 9), end: date(3, 12))
+        var unnamed = event("untitled", date(3, 11), date(3, 11))
+        unnamed.title = ""
+        let events = [
+            unnamed,
+            event("span", date(3, 8), date(3, 13), allDay: true),
+            event("outside", range.end, range.end)
+        ]
+        let groups = try await math.grouped(events, in: range, untitled: "无标题日程")
+        #expect(Set(groups.keys) == [date(3, 9), date(3, 10), date(3, 11)])
+        #expect(groups[date(3, 11)]?.map(\.title) == ["span", "无标题日程"])
+        #expect(events[0].title.isEmpty)
+    }
+
     @Test func suggestionsUseTheNextHalfHourOrMorningOnTheSelectedDate() {
         func suggested(_ day: Date, now: Date) -> EventDraft {
             EventDraft.suggested(on: day, now: now, calendarID: "work", calendar: calendar)

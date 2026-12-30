@@ -263,13 +263,25 @@ private final class CheckPopover: NSObject, NSApplicationDelegate {
             let event = try unwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
                                            wheel1: pixels, wheel2: 0, wheel3: 0))
             scroll.scrollWheel(with: try unwrap(NSEvent(cgEvent: event)))
+            try verify(!model.showsLoadingIndicator)
             try await Task.sleep(for: .milliseconds(90))
             try verify(model.selection == selected)
+            let document = try unwrap(scroll.documentView)
+            let viewport = scroll.contentView.bounds
+            let visibleWeeks = document.subviews.filter { !$0.isHidden && $0.frame.intersects(viewport) }
+                .sorted { $0.frame.minY < $1.frame.minY }
+            var bottom = viewport.minY
+            for week in visibleWeeks {
+                try verify(week.frame.minY <= bottom + 0.5)
+                bottom = week.frame.maxY
+            }
+            try verify(bottom >= viewport.maxY - 0.5)
         }
         let december = try unwrap(model.calendar.date(from: DateComponents(year: 2026, month: 12, day: 12)))
         model.select(december)
         try await Task.sleep(for: .milliseconds(350))
         try await capture("YearBoundary")
+        let readsBeforeScroll = client.eventReads
         for _ in 0..<6 { try await wheel(-110) }
         print("Scrolled forward", model.displayedMonth)
         try verify(model.calendar.component(.year, from: model.displayedMonth) == 2027)
@@ -278,7 +290,12 @@ private final class CheckPopover: NSObject, NSApplicationDelegate {
         print("Scrolled back", model.displayedMonth)
         try verify(model.calendar.component(.year, from: model.displayedMonth) == 2026)
         try verify(model.grid.contains(december) && model.selection == december)
-        print("Scrolling across New Year and back preserved the selected date.")
+        try verify(client.eventReads == readsBeforeScroll)
+        print("Scrolling across New Year and back preserved selection without another query.")
+        // Scroll beyond the first document so recycled week views are on screen.
+        for _ in 0..<6 { try await wheel(-400) }
+        let february = try unwrap(model.calendar.date(from: DateComponents(year: 2027, month: 2, day: 1)))
+        try verify(model.selection == december && model.displayedMonth >= february)
         func reopenOnToday() async throws {
             button.performClick(nil)
             try await Task.sleep(for: .milliseconds(180))
@@ -532,7 +549,9 @@ private final class ExampleClient: CalendarClient {
         ]
     }
 
+    private(set) var eventReads = 0
     func events(in range: DateInterval) async throws -> [CalendarEvent] {
+        eventReads += 1
         let calendar = Calendar.current
         let sources = calendars()
         func item(_ title: String, _ source: Int, _ day: Int, _ minutes: Int, _ length: Int,

@@ -15,7 +15,7 @@ struct MonthLayout {
         return base + (event.shortLocation == nil ? 0 : 14)
     }
 
-    struct Day: Identifiable {
+    struct Day: Identifiable, Equatable {
         let id: Date
         let events: [CalendarEvent]
 

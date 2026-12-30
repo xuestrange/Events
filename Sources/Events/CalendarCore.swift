@@ -80,21 +80,50 @@ struct CalendarMath: Hashable, Sendable {
     }
 
     func grouped(_ events: [CalendarEvent], in days: [Date]) -> [Date: [CalendarEvent]] {
-        let sorted = events.sorted { lhs, rhs in
-            if lhs.isAllDay != rhs.isAllDay { return lhs.isAllDay }
-            if lhs.start != rhs.start { return lhs.start < rhs.start }
-            if lhs.end != rhs.end { return lhs.end < rhs.end }
-            if lhs.title != rhs.title { return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending }
-            return lhs.id < rhs.id
+        let intervals = Set(days.compactMap { calendar.dateInterval(of: .day, for: $0) })
+        return grouped(events, by: intervals.sorted())
+    }
+
+    @concurrent
+    func grouped(_ events: [CalendarEvent], in range: DateInterval,
+                 untitled: String) async throws -> [Date: [CalendarEvent]] {
+        try Task.checkCancellation()
+        guard !events.isEmpty, range.start < range.end else { return [:] }
+        var intervals: [DateInterval] = []
+        var current = range.start
+        while current < range.end, let day = calendar.dateInterval(of: .day, for: current) {
+            intervals.append(day)
+            current = day.end
         }
+        var items = events
+        for index in items.indices where items[index].title.isEmpty {
+            items[index].title = untitled
+        }
+        try Task.checkCancellation()
+        return grouped(items, by: intervals)
+    }
+
+    private func grouped(_ events: [CalendarEvent], by days: [DateInterval]) -> [Date: [CalendarEvent]] {
         var result: [Date: [CalendarEvent]] = [:]
-        for date in days {
-            guard let day = calendar.dateInterval(of: .day, for: date) else { continue }
-            let matches = sorted.filter { event in
-                // Keep zero-duration reminders on their start day. Midnight ends are exclusive.
-                event.start < day.end && (event.start >= day.start || event.end > day.start)
+        // Each pass visits events in start order, so a day that has ended
+        // cannot contain any later event. Only walk extra days for overlaps.
+        for allDay in [true, false] {
+            let sorted = events.filter { $0.isAllDay == allDay }.sorted { lhs, rhs in
+                if lhs.start != rhs.start { return lhs.start < rhs.start }
+                if lhs.end != rhs.end { return lhs.end < rhs.end }
+                if lhs.title != rhs.title { return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending }
+                return lhs.id < rhs.id
             }
-            if !matches.isEmpty { result[day.start] = matches }
+            var first = 0
+            for event in sorted {
+                while first < days.count && days[first].end <= event.start { first += 1 }
+                guard first < days.count else { break }
+                for day in days[first...] {
+                    // Keep zero-duration reminders on their start day. Midnight ends are exclusive.
+                    guard event.start >= day.start || event.end > day.start else { break }
+                    result[day.start, default: []].append(event)
+                }
+            }
         }
         return result
     }

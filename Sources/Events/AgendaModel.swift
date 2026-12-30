@@ -18,6 +18,7 @@ final class AgendaModel {
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var changeTask: Task<Void, Never>?
     @ObservationIgnored private var loadedRange: DateInterval?
+    @ObservationIgnored private var pendingRange: DateInterval?
     @ObservationIgnored private var isOpen = false
     @ObservationIgnored private var tracksNextEvent = false
     @ObservationIgnored private var upcomingTask: Task<Void, Never>?
@@ -38,7 +39,10 @@ final class AgendaModel {
     private(set) var sources: [CalendarSource] = []
     private(set) var hidden: Set<String>
     private(set) var grouped: [Date: [CalendarEvent]] = [:]
-    private(set) var isLoading = false
+    private enum MonthLoad { case reload, navigate, scroll }
+    private var loading: MonthLoad?
+    var isLoading: Bool { loading != nil }
+    var showsLoadingIndicator: Bool { isLoading && loading != .scroll }
     private(set) var requesting = false
     private var loadIssue: (any Error)?
     private var saveIssue: (any Error)?
@@ -73,7 +77,7 @@ final class AgendaModel {
             guard let draft, !calendar.isDate(selection, inSameDayAs: draft.start) else { return }
             selection = calendar.startOfDay(for: draft.start)
             displayedMonth = selection
-            if access == .full, loadedRange != queryRange { refreshMonth() }
+            if access == .full { refreshMonth(.navigate) }
         }
     }
     var detail: CalendarEvent?
@@ -111,7 +115,8 @@ final class AgendaModel {
     var allHidden: Bool { !sources.isEmpty && sources.allSatisfy { hidden.contains($0.id) } }
 
     func events(on day: Date) -> [CalendarEvent] {
-        (grouped[day] ?? []).filter { !hidden.contains($0.calendar.id) }
+        guard let events = grouped[day] else { return [] }
+        return hidden.isEmpty ? events : events.filter { !hidden.contains($0.calendar.id) }
     }
 
     func startTrackingNextEvent() {
@@ -154,8 +159,7 @@ final class AgendaModel {
         isOpen = false
         closePanel()
         if !tracksNextEvent || !menuBar.enabled { changeTask?.cancel() }
-        loadTask?.cancel()
-        isLoading = false
+        cancelMonthLoad()
     }
 
     func tick(now: Date = .now, calendar: Calendar = .current, forceRefresh: Bool = false) {
@@ -212,7 +216,7 @@ final class AgendaModel {
         if !keepVisibleMonth || !isAdjacentMonth(selection) {
             displayedMonth = selection
         }
-        if access == .full, loadedRange != queryRange || loadError != nil { refreshMonth() }
+        if access == .full { refreshMonth(.navigate) }
     }
 
     private func isAdjacentMonth(_ day: Date) -> Bool {
@@ -242,7 +246,7 @@ final class AgendaModel {
             moveSelection(to: day)
         } else {
             displayedMonth = calendar.startOfDay(for: day)
-            refreshMonth()
+            refreshMonth(selectDay ? .navigate : .scroll)
         }
     }
 
@@ -274,14 +278,15 @@ final class AgendaModel {
         }
     }
 
-    // Keep the preceding and following pages populated while scrolling. EventKit
-    // still gets a bounded query even for a jump across years.
-    private var queryRange: DateInterval? {
-        let dates = grid
-        guard let first = dates.first, let last = dates.last,
-              let start = calendar.date(byAdding: .day, value: -42, to: first),
-              let end = calendar.date(byAdding: .day, value: 49, to: last) else { return nil }
-        return DateInterval(start: start, end: end)
+    // The scrolling document shows three months. Keep another month on
+    // either side, including partial weeks and the last date's 7-day agenda.
+    private func monthRange(neighbors: Int) -> DateInterval? {
+        guard let month = calendar.dateInterval(of: .month, for: displayedMonth),
+              let first = calendar.date(byAdding: .month, value: -neighbors, to: month.start),
+              let limit = calendar.date(byAdding: .month, value: neighbors, to: month.end),
+              let start = calendar.date(byAdding: .day, value: -6, to: first),
+              let end = calendar.date(byAdding: .day, value: 12, to: limit) else { return nil }
+        return DateInterval(start: calendar.startOfDay(for: start), end: calendar.startOfDay(for: end))
     }
 
     private func scheduleRefresh() {
@@ -317,53 +322,79 @@ final class AgendaModel {
 
     func refresh() {
         refreshUpcoming()
-        refreshMonth()
+        refreshMonth(.reload)
     }
 
-    private func refreshMonth() {
+    private func cancelMonthLoad() {
         loadTask?.cancel()
-        loadIssue = nil
-        access = store.access
+        loadTask = nil
+        pendingRange = nil
+        loading = nil
+    }
+
+    private func refreshMonth(_ reason: MonthLoad) {
+        let currentAccess = store.access
+        let reload = reason == .reload || currentAccess != access
+        if currentAccess != access { access = currentAccess }
+        if loadIssue != nil { loadIssue = nil }
         guard access == .full else {
+            cancelMonthLoad()
             upcomingTask?.cancel()
             upcomingEvents = []
             closePanel()
             sources = []
             grouped = [:]
             loadedRange = nil
-            isLoading = false
             return
         }
-        guard isOpen, let range = queryRange else { return }
-        sources = store.calendars()
-        isLoading = true
-        if loadedRange != range {
+        guard isOpen else { return }
+        if reload {
+            // EventKit changes, saves, context changes and explicit refreshes
+            // invalidate even dates we already hold. Keep the grid until replacement.
             loadedRange = nil
-            grouped = grouped.filter { range.contains($0.key) }
+            sources = store.calendars()
+        } else if let required = monthRange(neighbors: 1) {
+            if loadedRange?.covers(required) == true {
+                if pendingRange != nil { cancelMonthLoad() }
+                return
+            }
+            if pendingRange?.covers(required) == true { return }
         }
+        guard let target = monthRange(neighbors: 2) else { cancelMonthLoad(); return }
+        loadTask?.cancel()
+        let request = target.missingEdge(outside: loadedRange)
+        let untitled = language("Untitled event", "无标题日程")
+        pendingRange = target
+        loading = reason
         loadTask = Task { [weak self, store, math] in
             do {
-                let snapshot = try await store.events(in: range)
+                if reason == .scroll { try await Task.sleep(for: .milliseconds(100)) }
+                try Task.checkCancellation()
+                let snapshot = try await store.events(in: request)
+                try Task.checkCancellation()
+                var groups = try await math.grouped(snapshot, in: request, untitled: untitled)
                 try Task.checkCancellation()
                 guard let self else { return }
                 guard store.access == .full else { self.refresh(); return }
-                let days = math.days(starting: range.start, count: 132)
-                let items = snapshot.map { event in
-                    guard event.title.isEmpty else { return event }
-                    var named = event
-                    named.title = self.language("Untitled event", "无标题日程")
-                    return named
+                if request != target {
+                    // Merge whole days. An event spanning the seam appears once
+                    // on each side, even if EventKit returned it in both queries.
+                    for (day, events) in self.grouped where day >= target.start && day < target.end {
+                        groups[day] = events
+                    }
                 }
-                self.grouped = math.grouped(items, in: days)
-                self.loadedRange = range
+                if self.grouped != groups { self.grouped = groups }
+                self.loadedRange = target
                 if let detail = self.detail {
                     self.detail = self.events(on: self.selection).first { $0.id == detail.id }
                 }
-                self.isLoading = false
+                self.pendingRange = nil
+                self.loading = nil
             } catch {
                 guard !Task.isCancelled, let self else { return }
                 if store.access != .full { self.refresh(); return }
-                self.isLoading = false
+                self.pendingRange = nil
+                self.loading = nil
                 self.loadIssue = error
             }
         }
@@ -417,5 +448,24 @@ final class AgendaModel {
             if store.access != .full { refresh() }
             else { sources = store.calendars() }
         }
+    }
+}
+
+private extension DateInterval {
+    func covers(_ other: DateInterval) -> Bool {
+        start <= other.start && end >= other.end
+    }
+
+    // A sliding window normally gains just one contiguous strip of days.
+    // For a distant jump or a full refresh, read the whole new window.
+    func missingEdge(outside cached: DateInterval?) -> DateInterval {
+        guard let cached else { return self }
+        if cached.start <= start, start < cached.end, cached.end < end {
+            return DateInterval(start: cached.end, end: end)
+        }
+        if start < cached.start, cached.start < end, end <= cached.end {
+            return DateInterval(start: start, end: cached.start)
+        }
+        return self
     }
 }

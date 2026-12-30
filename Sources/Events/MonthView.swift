@@ -89,13 +89,13 @@ struct MonthView: View {
                     .keyboardShortcut(.rightArrow, modifiers: .command)
             }
             Spacer(minLength: 0)
-            if model.isLoading {
+            if model.showsLoadingIndicator {
                 ProgressView().controlSize(.small).accessibilityLabel(language("Loading calendars", "正在加载日历"))
             }
             IconButton(symbol: "arrow.clockwise", title: language("Refresh calendars (⌘R)", "刷新日历 (⌘R)"),
                        action: model.refresh)
                 .keyboardShortcut("r", modifiers: .command)
-                .disabled(model.isLoading)
+                .disabled(model.showsLoadingIndicator)
             IconButton(symbol: "gearshape", title: language("Settings (⌘,)", "设置 (⌘,)"), action: model.openSettings)
                 .keyboardShortcut(",", modifiers: .command)
             Divider().frame(height: 17)
@@ -255,6 +255,7 @@ struct MonthDay: View {
     @Environment(\.appLanguage) private var language
     let day: MonthLayout.Day
     let height: CGFloat
+    let compact: Bool
     let model: AgendaModel
 
     // Plain SwiftUI buttons can also fire on a secondary mouse-up on macOS.
@@ -294,13 +295,6 @@ struct MonthDay: View {
     }
 
     var body: some View {
-        GeometryReader { geometry in
-            cell(compact: geometry.size.width < 124)
-        }
-        .frame(height: height)
-    }
-
-    private func cell(compact: Bool) -> some View {
         let visible = day.visibleCount(height: height)
         let overflow = day.events.count - visible
         let used = day.events.prefix(visible).reduce(MonthLayout.header) {

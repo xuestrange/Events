@@ -34,7 +34,7 @@ private final class InMemoryCalendarClient: CalendarClient {
     func events(in range: DateInterval) async throws -> [CalendarEvent] {
         #expect(access == .full)
         queries.append(range)
-        let snapshot = items.filter { $0.start < range.end && $0.end > range.start }
+        let snapshot = items.filter { $0.start < range.end && ($0.start >= range.start || $0.end > range.start) }
         // Simulate a synchronous query that finishes even after its caller was cancelled.
         if pauseNextQuery {
             pauseNextQuery = false
@@ -133,6 +133,89 @@ struct AgendaModelTests {
         #expect(!model.hasPopup)
         model.jump(to: date(12, 17))
         #expect(model.selection == date(12, 17))
+    }
+
+    @Test func nearbyScrollingReusesEventsAndChecksAccess() async throws {
+        store.items = [event(on: date(4, 2, 12))]
+        let model = open()
+        defer { model.hide() }
+        try await waitUntil { !model.isLoading }
+
+        for month in [4, 3, 2, 3] {
+            model.browse(to: date(month, 15))
+            #expect(!model.isLoading)
+            #expect(model.events(on: date(4, 2)) == store.items)
+        }
+        // Leaving the cache and returning within one scroll gesture needs no read.
+        model.browse(to: date(5, 15))
+        #expect(model.isLoading && !model.showsLoadingIndicator)
+        model.browse(to: date(3, 15))
+        try await waitUntil { !model.isLoading }
+        #expect(store.queries.count == 1)
+        #expect(store.calendarReads == 1)
+
+        store.access = .denied
+        model.browse(to: date(4, 15))
+        #expect(model.access == .denied)
+        #expect(model.grouped.isEmpty)
+    }
+
+    @Test func scrollingReadsOnlyMissingDaysAndKeepsSpanningEventsOncePerDay() async throws {
+        let span = CalendarEvent(id: "trip", calendar: store.sources[0], title: "Trip",
+                                 start: date(2, 1), end: date(7, 1), isAllDay: true,
+                                 location: nil, notes: nil, url: nil)
+        let january = event(on: date(1, 15, 12))
+        store.items = [january, span]
+        let model = open()
+        defer { model.hide() }
+        try await waitUntil { !model.isLoading }
+        let initial = try #require(store.queries.first)
+        let original = model.grouped
+        #expect(model.events(on: date(1, 15)) == [january])
+        let midnight = CalendarEvent(id: "midnight", calendar: store.sources[0], title: "Reminder",
+                                     start: initial.end, end: initial.end, isAllDay: false,
+                                     location: nil, notes: nil, url: nil)
+        store.items.append(midnight)
+
+        model.browse(to: date(5, 15))
+        try await waitUntil { !model.isLoading }
+        try #require(store.queries.count == 2)
+        #expect(store.queries[1].start == initial.end)
+        #expect(model.events(on: date(1, 15)).isEmpty)
+        #expect(model.events(on: date(6, 1)) == [span])
+        #expect(model.events(on: initial.end) == [span, midnight])
+        #expect(model.events(on: date(7, 1)).isEmpty)
+
+        model.browse(to: date(3, 15))
+        try await waitUntil { !model.isLoading }
+        try #require(store.queries.count == 3)
+        #expect(store.queries[2].start == initial.start)
+        #expect(store.queries[2].end < initial.end)
+        #expect(model.grouped == original)
+        #expect(store.calendarReads == 1)
+    }
+
+    @Test func refreshSupersedesAnInFlightScrollRead() async throws {
+        store.items = [event(on: date(7, 2, 12))]
+        let model = open()
+        defer {
+            store.releaseQuery()
+            model.hide()
+        }
+        try await waitUntil { !model.isLoading }
+        store.pauseNextQuery = true
+        model.browse(to: date(5, 15))
+        try await waitUntil { store.pending != nil }
+        #expect(!model.showsLoadingIndicator)
+
+        store.items = [event(on: date(5, 2, 12))]
+        model.refresh()
+        #expect(model.showsLoadingIndicator)
+        try await waitUntil { !model.isLoading }
+        store.releaseQuery()
+        try await waitUntil { store.finishedQueries == 3 }
+        #expect(model.events(on: date(5, 2)) == store.items)
+        #expect(model.events(on: date(7, 2)).isEmpty)
     }
 
     @Test func scrollingAcrossYearsKeepsDraftUntilChoosingADate() async throws {
