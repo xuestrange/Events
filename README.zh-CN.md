@@ -41,9 +41,9 @@
 
 ### 下载 Apple 芯片版
 
-如果你的 Mac 搭载 Apple 芯片并运行 **macOS 27 或更高版本**，可以[下载 Events 1.5.1](https://github.com/xuestrange/Events/releases/download/v1.5.1/Events-1.5.1-macOS-arm64.zip)。解压后，将 `Events.app` 移到「应用程序」文件夹并打开。替换旧版本前，请先退出正在运行的 Events。
+如果你的 Mac 搭载 Apple 芯片并运行 **macOS 27 或更高版本**，可以[下载 Events 1.5.2](https://github.com/xuestrange/Events/releases/download/v1.5.2/Events-1.5.2-macOS-arm64.zip)。解压后，将 `Events.app` 移到「应用程序」文件夹并打开。替换旧版本前，请先退出正在运行的 Events。
 
-此版本采用本地临时签名，未经 Apple 公证，macOS 可能会阻止打开下载的应用。[发布页面](https://github.com/xuestrange/Events/releases/tag/v1.5.1)提供了 SHA-256 校验值。你也可以从源码在本机编译。
+此版本采用本地临时签名，未经 Apple 公证，macOS 可能会阻止打开下载的应用。[发布页面](https://github.com/xuestrange/Events/releases/tag/v1.5.2)提供了 SHA-256 校验值。你也可以从源码在本机编译。
 
 ### 从源码构建
 
