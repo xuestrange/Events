@@ -14,29 +14,6 @@
 
 **Events** puts your next appointment beside the clock and a full month of Apple Calendar events one click away. Open it to see today, find a free stretch of time, or add an event. Click outside and the calendar slips away.
 
-## A day in Events
-
-Thursday has six appointments. Is there room for a 90-minute workshop? Click **+1 more** on April 15 to see the whole day. The gap between the dentist and the afternoon meeting is wide open.
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/timeline-dark.webp">
-    <img width="48%" src="docs/images/timeline.webp" alt="Thursday’s timeline with a gap between 9:15 AM and 2 PM">
-  </picture>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/editor-dark.webp">
-    <img width="48%" src="docs/images/editor.webp" alt="New event editor with a design workshop selected from 11 AM to 12:30 PM">
-  </picture>
-</p>
-
-Click **+** in the timeline, or select a date and press <kbd>⌘</kbd> <kbd>N</kbd>. Drag across the time bar from **11 AM to 12:30 PM**. The colored marks show existing appointments. Pick a writable calendar and choose **Add Event**. The workshop appears in Apple Calendar.
-
-- **Browse the month.** Scroll through weeks without changing the selected date, or click the month heading to jump to a year and month. Weeks start on Monday. Solid ribbons mark all-day events. Timed cards show the time and, when space allows, the location.
-- **Join a meeting.** Select the date, then click an event to open its [details](docs/images/links.png). Meeting links and web addresses in the title, location, URL field, and notes are clickable.
-- **Adjust the timing.** The bar snaps to 15-minute steps. Drag either handle, or use **Starts** and **Ends** for exact times and overnight events. For all-day events, **Through** includes the last day.
-
-> **Drafts** · Click outside the editor to pause a draft containing a title, location, or notes. **Resume Draft** brings back the latest one. Drafts live in memory and disappear when you quit. **Cancel** discards the open draft.
-
 ## Get started
 
 ### Download for Apple silicon
