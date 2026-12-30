@@ -38,11 +38,14 @@ struct PopoverView: View {
 private struct CalendarPopup: View {
     let model: AgendaModel
     let size: CGSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var appeared = false
     private var language: AppLanguage { model.language }
 
     var body: some View {
+        let visible = appeared || reduceMotion
         ZStack {
-            Color.black.opacity(0.12)
+            Color.black.opacity(visible ? 0.12 : 0)
                 .accessibilityHidden(true)
             content
                 .background(PopupBoundary(dismiss: model.closePanel))
@@ -53,9 +56,16 @@ private struct CalendarPopup: View {
                         .strokeBorder(.primary.opacity(0.13)).allowsHitTesting(false)
                 }
                 .shadow(color: .black.opacity(0.22), radius: 18, y: 7)
+                .scaleEffect(visible ? 1 : 0.975)
+                .opacity(visible ? 1 : 0)
                 .padding(20)
         }
         .frame(width: size.width, height: size.height)
+        .onAppear {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) {
+                appeared = true
+            }
+        }
     }
 
     @ViewBuilder private var content: some View {

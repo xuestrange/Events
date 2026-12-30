@@ -27,7 +27,6 @@ final class StatusController: NSObject, NSPopoverDelegate {
         }
 
         popover.behavior = .transient
-        popover.animates = false
         popover.delegate = self
         let host = NSHostingController(rootView: PopoverView(
             model: model,
@@ -154,6 +153,7 @@ final class StatusController: NSObject, NSPopoverDelegate {
         model.show(now: now(), settings: settings)
         resize()
         NSApp.activate()
+        popover.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
         scheduleClock()
@@ -170,6 +170,11 @@ final class StatusController: NSObject, NSPopoverDelegate {
     }
 
     func popoverShouldDetach(_ popover: NSPopover) -> Bool { false }
+
+    func popoverDidShow(_ notification: Notification) {
+        // Animate opening only. A second click or an outside click should dismiss immediately.
+        popover.animates = false
+    }
 
     func popoverWillClose(_ notification: Notification) {
         monthSize = nil

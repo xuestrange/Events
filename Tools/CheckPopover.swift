@@ -8,6 +8,11 @@ import SwiftUI
 private final class CheckPopover: NSObject, NSApplicationDelegate {
     private var sawSettings = false
     private var openedLinks: [URL] = []
+    private var openingAnimation: Bool?
+
+    @objc private func willShowPopover(_ notification: Notification) {
+        openingAnimation = (notification.object as? NSPopover)?.animates
+    }
 
     @objc private func menuTracking(_ notification: Notification) {
         guard let menu = notification.object as? NSMenu,
@@ -70,11 +75,26 @@ private final class CheckPopover: NSObject, NSApplicationDelegate {
             self?.openedLinks.append(url)
             return .handled
         })
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(willShowPopover(_:)),
+                           name: NSPopover.willShowNotification, object: status.popover)
         defer {
+            center.removeObserver(self)
             status.popover.close()
             NSStatusBar.system.removeStatusItem(status.item)
         }
         let button = try unwrap(status.item.button)
+        func openPopover() async throws {
+            openingAnimation = nil
+            button.performClick(nil)
+            let deadline = ContinuousClock.now + .seconds(2)
+            while (!status.popover.isShown || status.popover.animates) && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            try verify(status.popover.isShown && !status.popover.animates)
+            try verify(openingAnimation == !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+            try await Task.sleep(for: .milliseconds(80))
+        }
         func hasCalendarIcon() -> Bool {
             button.image === MenuBarIcon.image && MenuBarIcon.image.isTemplate
                 && MenuBarIcon.image.size == NSSize(width: 18, height: 18)
@@ -87,10 +107,9 @@ private final class CheckPopover: NSObject, NSApplicationDelegate {
         // The interactive app dismisses on outside clicks. Suppress that behavior
         // during capture so activity elsewhere on the Mac cannot close the fixture.
         status.popover.behavior = .applicationDefined
-        button.performClick(nil)
-        try await Task.sleep(for: .milliseconds(350))
-        try verify(status.popover.isShown)
+        try await openPopover()
         try verify(!status.popover.isDetached)
+        print("Opening respects Reduce Motion. Dismissal is immediate.")
         let view = try unwrap(status.popover.contentViewController?.view)
         try verify(view.bounds.width == 420)
         func mouse(_ type: NSEvent.EventType, x: CGFloat, y: CGFloat, in target: NSView? = nil, modifiers: NSEvent.ModifierFlags = []) throws {
@@ -170,10 +189,8 @@ private final class CheckPopover: NSObject, NSApplicationDelegate {
         let monthWidth = view.bounds.width
         try verify(monthWidth > 700 && model.panel == nil)
         try verify(model.events(on: model.today).count == 4)
-        let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(menuTracking(_:)), name: NSMenu.didBeginTrackingNotification,
                            object: nil)
-        defer { center.removeObserver(self) }
         let statusWindow = try unwrap(button.window)
         let anchor = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
         for type in [NSEvent.EventType.rightMouseDown, .rightMouseUp] {
@@ -266,8 +283,7 @@ private final class CheckPopover: NSObject, NSApplicationDelegate {
             button.performClick(nil)
             try await Task.sleep(for: .milliseconds(180))
             try verify(!status.popover.isShown)
-            button.performClick(nil)
-            try await Task.sleep(for: .milliseconds(350))
+            try await openPopover()
             try verify(status.popover.isShown && !model.hasPopup)
             try verify(model.selection == model.today && model.displayedMonth == model.today)
             let calendarScroll = try unwrap(monthScroll(view))
@@ -432,9 +448,7 @@ private final class CheckPopover: NSObject, NSApplicationDelegate {
         try await Task.sleep(for: .milliseconds(300))
         try verify(!status.popover.isShown && model.draft == nil)
         try verify(model.pausedDraft?.title == "Lunch with Alex")
-        button.performClick(nil)
-        try await Task.sleep(for: .milliseconds(100))
-        try verify(status.popover.isShown)
+        try await openPopover()
         try verify(model.layout == .month && model.draft == nil)
         try verify(model.selection == model.today && model.displayedMonth == model.today)
         let reopenedWidth = view.bounds.width
@@ -463,8 +477,7 @@ private final class CheckPopover: NSObject, NSApplicationDelegate {
         try verify(model.draft != nil)
         button.performClick(nil)
         try await Task.sleep(for: .milliseconds(150))
-        button.performClick(nil)
-        try await Task.sleep(for: .milliseconds(200))
+        try await openPopover()
         try verify(model.layout == .month && model.draft == nil && model.pausedDraft == nil)
         try verify(client.saved.count == 1)
 
@@ -477,9 +490,7 @@ private final class CheckPopover: NSObject, NSApplicationDelegate {
         outside.isReleasedWhenClosed = false
         outside.orderFront(nil)
         defer { outside.orderOut(nil) }
-        button.performClick(nil)
-        try await Task.sleep(for: .milliseconds(160))
-        try verify(status.popover.isShown)
+        try await openPopover()
         model.newEvent(on: model.today)
         try await Task.sleep(for: .milliseconds(150))
         let outsideView = try unwrap(outside.contentView)
