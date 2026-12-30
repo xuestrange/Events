@@ -160,13 +160,15 @@ final class AgendaModel {
 
     func tick(now: Date = .now, calendar: Calendar = .current, forceRefresh: Bool = false) {
         let calendar = language.calendar(from: calendar)
-        let wasToday = selection == today
+        // Today can remain selected while the user browses a different month.
+        let followingToday = selection == today &&
+            self.calendar.isDate(displayedMonth, equalTo: today, toGranularity: .month)
         let newContext = self.calendar != calendar
         let newDay = today != calendar.startOfDay(for: now)
         self.now = now
         guard forceRefresh || newContext || newDay || access != store.access else { return }
         self.calendar = calendar
-        if wasToday && !hasPopup {
+        if followingToday && !hasPopup {
             selection = today
             displayedMonth = today
         } else {
@@ -221,23 +223,26 @@ final class AgendaModel {
     }
 
     func changeMonth(_ delta: Int) {
-        if let day = calendar.date(byAdding: .month, value: delta, to: displayedMonth) { browse(to: day) }
+        if let day = calendar.date(byAdding: .month, value: delta, to: displayedMonth) {
+            browse(to: day, selectDay: true)
+        }
     }
 
     func jump(to day: Date) {
-        browse(to: day)
+        browse(to: day, selectDay: true)
         monthJumpID &+= 1
     }
 
-    func browse(to day: Date) {
-        guard (1...9999).contains(calendar.component(.year, from: day)),
-              calendar.component(.era, from: day) == 1,
+    // Scrolling supplies the date at the viewport's center to update the
+    // header and event query. Only explicit month navigation selects it.
+    func browse(to day: Date, selectDay: Bool = false) {
+        guard MonthScrollLayout.isSupported(day, calendar: calendar),
               !calendar.isDate(day, equalTo: displayedMonth, toGranularity: .month) else { return }
-        if draft != nil {
+        if selectDay && draft == nil {
+            moveSelection(to: day)
+        } else {
             displayedMonth = calendar.startOfDay(for: day)
             refreshMonth()
-        } else {
-            moveSelection(to: day)
         }
     }
 

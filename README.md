@@ -31,7 +31,7 @@ Thursday has six appointments. Is there room for a 90-minute workshop? Click **+
 
 Click **+** in the timeline, or select a date and press <kbd>⌘</kbd> <kbd>N</kbd>. Drag across the time bar from **11 AM to 12:30 PM**. The colored marks show existing appointments. Pick a writable calendar and choose **Add Event**. The workshop appears in Apple Calendar.
 
-- **Browse the month.** Scroll through weeks or click the month heading to jump to a year and month. Weeks start on Monday. Solid ribbons mark all-day events. Timed cards show the time and, when space allows, the location.
+- **Browse the month.** Scroll through weeks without changing the selected date, or click the month heading to jump to a year and month. Weeks start on Monday. Solid ribbons mark all-day events. Timed cards show the time and, when space allows, the location.
 - **Join a meeting.** Select the date, then click an event to open its [details](docs/images/links.png). Meeting links and web addresses in the title, location, URL field, and notes are clickable.
 - **Adjust the timing.** The bar snaps to 15-minute steps. Drag either handle, or use **Starts** and **Ends** for exact times and overnight events. For all-day events, **Through** includes the last day.
 

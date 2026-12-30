@@ -223,6 +223,9 @@ private final class CheckPopover: NSObject, NSApplicationDelegate {
         try await Task.sleep(for: .milliseconds(200))
         try verify(hasCalendarIcon() && button.title == "Coffee with Maya · 10分钟后")
         print("Verified the original icon, next event, private title, time styles and icon-only state.")
+        // Keep the anchor width fixed during the remaining language switches
+        // so the window position checks measure only the popup interactions.
+        model.menuBar.enabled = false
         model.closeSettings()
         try await capture("MonthChinese")
         model.language = .english
@@ -238,21 +241,26 @@ private final class CheckPopover: NSObject, NSApplicationDelegate {
         }
         func wheel(_ pixels: Int32) async throws {
             let scroll = try unwrap(monthScroll(view))
+            let selected = model.selection
             let event = try unwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
                                            wheel1: pixels, wheel2: 0, wheel3: 0))
             scroll.scrollWheel(with: try unwrap(NSEvent(cgEvent: event)))
             try await Task.sleep(for: .milliseconds(90))
+            try verify(model.selection == selected)
         }
         let december = try unwrap(model.calendar.date(from: DateComponents(year: 2026, month: 12, day: 12)))
-        model.browse(to: december)
+        model.select(december)
         try await Task.sleep(for: .milliseconds(350))
         try await capture("YearBoundary")
         for _ in 0..<6 { try await wheel(-110) }
         print("Scrolled forward", model.displayedMonth)
         try verify(model.calendar.component(.year, from: model.displayedMonth) == 2027)
+        try verify(!model.grid.contains(december) && model.selection == december)
         for _ in 0..<6 { try await wheel(110) }
         print("Scrolled back", model.displayedMonth)
         try verify(model.calendar.component(.year, from: model.displayedMonth) == 2026)
+        try verify(model.grid.contains(december) && model.selection == december)
+        print("Scrolling across New Year and back preserved the selected date.")
         func reopenOnToday() async throws {
             button.performClick(nil)
             try await Task.sleep(for: .milliseconds(180))
@@ -291,6 +299,7 @@ private final class CheckPopover: NSObject, NSApplicationDelegate {
         let y = 81 + heights.prefix(index / 7).reduce(0, +) + 16
         let tomorrow = model.week[1]
         let nextX = x + (monthWidth - 20) / 7
+        try await focusTestWindow()
         try await click(nextX, y)
         try verify(model.selection == tomorrow && !model.hasPopup)
         try await capture("Today")
@@ -325,6 +334,8 @@ private final class CheckPopover: NSObject, NSApplicationDelegate {
         // Block hardware pointer motion during this text hit test. The
         // synthetic events are addressed directly to the fixture window.
         mainWindow.ignoresMouseEvents = true
+        // Let AppKit finish updating mouse tracking before the first link press.
+        try await Task.sleep(for: .milliseconds(220))
         for offset in [0.0, 8.0] {
             for (dx, dy) in [(0.0, 19.0), (-33.0, 50.0), (30.0, 95.0), (-45.0, 112.0)] {
                 try await focusTestWindow()
@@ -364,6 +375,7 @@ private final class CheckPopover: NSObject, NSApplicationDelegate {
         try verify(!model.hasPopup)
         try await click(x, y, control: true)
         try verify(!model.hasPopup && model.selection == previousSelection && client.saved.isEmpty)
+        try await focusTestWindow()
         try await click(nextX, y)
         try verify(model.selection == tomorrow && !model.hasPopup)
         try await click(monthWidth - 72, 28)

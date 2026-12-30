@@ -110,6 +110,31 @@ struct AgendaModelTests {
         }
     }
 
+    @Test func scrollingLoadsTheVisibleMonthWithoutSelectingItsCenter() async throws {
+        let model = open()
+        defer { model.hide() }
+        let selected = date(3, 17)
+        model.select(selected)
+        let jumpID = model.monthJumpID
+        let distant = date(9, 17)
+        let meeting = event(on: date(9, 17, 12))
+        store.items = [meeting]
+        model.browse(to: date(4, 16))
+        model.browse(to: distant)
+        try await waitUntil { !model.isLoading }
+        #expect(model.displayedMonth == distant)
+        #expect(!model.grid.contains(selected))
+        #expect(model.selection == selected)
+        #expect(model.monthJumpID == jumpID)
+        #expect(model.events(on: distant) == [meeting])
+
+        model.openEvent(meeting, on: distant)
+        #expect(model.selection == distant)
+        #expect(!model.hasPopup)
+        model.jump(to: date(12, 17))
+        #expect(model.selection == date(12, 17))
+    }
+
     @Test func scrollingAcrossYearsKeepsDraftUntilChoosingADate() async throws {
         let model = open()
         try await waitUntil { !model.isLoading }
@@ -243,14 +268,15 @@ struct AgendaModelTests {
         #expect(model.monthJumpID != todayJump)
     }
 
-    @Test func settingsKeepTheBrowsedMonthUntilTheNextOpening() {
+    @Test func refreshAndSettingsKeepTheBrowsedMonthUntilTheNextOpening() {
         let model = open()
         defer { model.hide() }
         let firstOpen = model.monthJumpID
         model.browse(to: date(9, 15))
+        model.tick(now: model.now, calendar: calendar, forceRefresh: true)
         model.openSettings()
         model.closeSettings()
-        #expect(model.selection == date(9, 15))
+        #expect(model.selection == model.today)
         #expect(model.displayedMonth == date(9, 15))
         #expect(model.monthJumpID == firstOpen)
 
