@@ -18,9 +18,8 @@ final class StatusController: NSObject, NSPopoverDelegate {
         self.now = now
         super.init()
         if let button = item.button {
-            let symbol = NSImage(systemSymbolName: "calendar", accessibilityDescription: "Events")
-            symbol?.isTemplate = true
-            button.image = symbol
+            button.image = MenuBarIcon.image
+            button.imagePosition = .imageOnly
             button.font = MenuBarReminder.font
             button.target = self
             button.action = #selector(handleClick)
@@ -65,8 +64,7 @@ final class StatusController: NSObject, NSPopoverDelegate {
             Task { @MainActor in self?.updateStatusItem() }
         }
 
-        // Keep the original symbol and its square footprint whenever there
-        // is no reminder. The text and icon share a single click target.
+        // The text and icon share a single click target.
         let text = reminder?.text ?? ""
         if button.title != text {
             button.title = text

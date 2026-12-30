@@ -75,12 +75,14 @@ private final class CheckPopover: NSObject, NSApplicationDelegate {
             NSStatusBar.system.removeStatusItem(status.item)
         }
         let button = try unwrap(status.item.button)
-        let calendarIcon = try unwrap(button.image?.tiffRepresentation)
         func hasCalendarIcon() -> Bool {
-            button.image?.isTemplate == true && button.image?.tiffRepresentation == calendarIcon
+            button.image === MenuBarIcon.image && MenuBarIcon.image.isTemplate
+                && MenuBarIcon.image.size == NSSize(width: 18, height: 18)
+                && button.imagePosition == (button.title.isEmpty ? .imageOnly : .imageLeading)
         }
         try await Task.sleep(for: .milliseconds(450))
         try verify(button.window?.isVisible == true)
+        try verify(hasCalendarIcon() && button.title.isEmpty)
         try verify(status.popover.behavior == .transient)
         // The interactive app dismisses on outside clicks. Suppress that behavior
         // during capture so activity elsewhere on the Mac cannot close the fixture.
@@ -196,7 +198,6 @@ private final class CheckPopover: NSObject, NSApplicationDelegate {
         print("Launch at Login switched on and off using a test service.")
         // Coffee is ten minutes away. Ignore the all-day event and the
         // design review already in progress.
-        print("Initial menu item", button.title, "original icon", hasCalendarIcon())
         try verify(hasCalendarIcon() && button.title == "Coffee with Maya · 10分钟后")
         try await click(255, 28)
         model.menuBar.lead = .thirtySixHours
@@ -209,20 +210,20 @@ private final class CheckPopover: NSObject, NSApplicationDelegate {
         model.language = .english
         model.menuBar.lead = .twentyFourHours
         try await capture("MenuBar")
-        print("Reminder menu item", button.title, button.bounds.width, "original icon", hasCalendarIcon())
+        print("Reminder menu item", button.title, button.bounds.width, "calendar icon", hasCalendarIcon())
         try verify(button.title == "Coffee with Maya · in 10m")
         try verify(hasCalendarIcon() && button.bounds.width > 130)
         model.menuBar.titleWidth = .hidden
         try await Task.sleep(for: .milliseconds(160))
-        try verify(button.title == "in 10m" && button.toolTip?.contains("Maya") == false)
+        try verify(hasCalendarIcon() && button.title == "in 10m" && button.toolTip?.contains("Maya") == false)
         model.menuBar.timeStyle = .startTime
         try await Task.sleep(for: .milliseconds(160))
-        try verify(button.title.contains("10:30"))
+        try verify(hasCalendarIcon() && button.title.contains("10:30"))
         model.menuBar = MenuBarPreferences()
         model.language = .chinese
         try await Task.sleep(for: .milliseconds(200))
         try verify(hasCalendarIcon() && button.title == "Coffee with Maya · 10分钟后")
-        print("Verified the original icon, next event, private title, time styles and icon-only state.")
+        print("Verified the agenda icon, next event, private title, time styles and icon-only state.")
         // Keep the anchor width fixed during the remaining language switches
         // so the window position checks measure only the popup interactions.
         model.menuBar.enabled = false

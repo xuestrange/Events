@@ -1,8 +1,31 @@
-import Foundation
+import AppKit
 import Testing
 @testable import Events
 
 struct InterfaceTests {
+    @MainActor @Test(arguments: [1, 2])
+    func menuBarIconKeepsItsVisibleSizeAndAlignment(scale: Int) throws {
+        let icon = MenuBarIcon.image
+        let side = 18 * scale
+        let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        bitmap.size = icon.size
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        icon.draw(in: CGRect(origin: .zero, size: icon.size))
+
+        // Measure the opaque artwork, not just its transparent image canvas.
+        var bounds = CGRect.null
+        for y in 0..<side {
+            for x in 0..<side where (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.5 {
+                bounds = bounds.union(CGRect(x: x, y: y, width: 1, height: 1))
+            }
+        }
+        #expect(bounds == CGRect(x: scale, y: 2 * scale, width: 16 * scale, height: 14 * scale))
+    }
+
     @Test func bothLanguagesStartOnMondayWithoutChangingTimeZones() throws {
         var source = Calendar(identifier: .gregorian)
         source.firstWeekday = 1

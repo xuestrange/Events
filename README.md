@@ -37,13 +37,13 @@ The build script creates a sandboxed, locally signed app. Rebuilding may prompt 
 
 ### First launch
 
-1. Click the calendar icon in the menu bar. Events runs without a Dock icon.
+1. Click the three-line agenda icon in the menu bar. Events runs without a Dock icon.
 2. Choose **Allow Calendar Access** and grant **Full Access** so Events can read your schedule and save new events. You can review this under **System Settings → Privacy & Security → Calendars**.
 3. Right-click the icon and choose **Settings → General**. Select calendars, switch between English and Simplified Chinese, or enable **Launch at Login**. If macOS requests approval, choose **Open Login Items…**.
 
 ## Menu bar
 
-**Coffee with Maya · in 10m** tells you what’s next while the calendar is closed. By default, the next timed event appears one hour before it starts. Once it begins, Events looks for the next one. When nothing is coming up, only the calendar icon remains.
+**Coffee with Maya · in 10m** tells you what’s next while the calendar is closed. By default, the next timed event appears one hour before it starts. Once it begins, Events looks for the next one. When nothing is coming up, only the agenda icon remains.
 
 Open [Settings → Menu Bar](docs/images/menu-bar.png) to preview your changes.
 
@@ -52,7 +52,7 @@ Open [Settings → Menu Bar](docs/images/menu-bar.png) to preview your changes.
 | Show in advance | 15 or 30 minutes, or 1, 2, 4, 8, 24, or 36 hours |
 | Time | Countdown or local start time |
 | Event title | Short, medium, long, or hidden from both the menu bar and tooltip |
-| Show next event | Turn it off for the calendar icon alone |
+| Show next event | Turn it off for the agenda icon alone |
 
 Only timed events from visible calendars appear beside the icon. All-day events stay in the month view. Every time you reopen Events, the calendar returns to today.
 

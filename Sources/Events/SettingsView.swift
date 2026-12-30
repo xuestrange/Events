@@ -272,7 +272,9 @@ private struct MenuBarSettings: View {
         return VStack(spacing: 10) {
             Text(language("Menu bar preview", "菜单栏预览")).font(.caption).foregroundStyle(.secondary)
             HStack(spacing: 5) {
-                Image(systemName: "calendar").font(.system(size: 15))
+                Image(nsImage: MenuBarIcon.image)
+                    .renderingMode(.template)
+                    .accessibilityHidden(true)
                 if preferences.enabled {
                     Text(reminder.text).font(Font(MenuBarReminder.font)).lineLimit(1)
                 }
