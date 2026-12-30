@@ -1,0 +1,416 @@
+import Foundation
+import Observation
+
+@MainActor @Observable
+final class AgendaModel {
+    private let store: any CalendarClient
+    private let preferences: UserDefaults?
+    private static let languageKey = "displayLanguage"
+    var language: AppLanguage {
+        didSet {
+            guard language != oldValue else { return }
+            preferences?.set(language.rawValue, forKey: Self.languageKey)
+            calendar = language.calendar(from: calendar)
+            if isOpen { refresh() }
+        }
+    }
+    private static let hiddenKey = "hiddenCalendars"
+    @ObservationIgnored private var loadTask: Task<Void, Never>?
+    @ObservationIgnored private var changeTask: Task<Void, Never>?
+    @ObservationIgnored private var loadedRange: DateInterval?
+    @ObservationIgnored private var isOpen = false
+    @ObservationIgnored private var tracksNextEvent = false
+    @ObservationIgnored private var upcomingTask: Task<Void, Never>?
+    private var upcomingEvents: [CalendarEvent] = []
+    private static let menuBarKey = "menuBarPreferences"
+    var menuBar: MenuBarPreferences {
+        didSet {
+            guard menuBar != oldValue else { return }
+            preferences?.set(try? JSONEncoder().encode(menuBar), forKey: Self.menuBarKey)
+            if tracksNextEvent && menuBar.enabled != oldValue.enabled { refreshUpcoming() }
+        }
+    }
+
+    private(set) var calendar: Calendar
+    private(set) var now: Date
+    private(set) var selection: Date
+    private(set) var access: CalendarAccess
+    private(set) var sources: [CalendarSource] = []
+    private(set) var hidden: Set<String>
+    private(set) var grouped: [Date: [CalendarEvent]] = [:]
+    private(set) var isLoading = false
+    private(set) var requesting = false
+    private var loadIssue: (any Error)?
+    private var saveIssue: (any Error)?
+    var loadError: String? { loadIssue.map(message) }
+    var saveError: String? { saveIssue.map(message) }
+
+    private func message(_ error: any Error) -> String {
+        (error as? CalendarStoreError)?.message(language) ?? error.localizedDescription
+    }
+
+    // A visible date may belong to the previous or next month. Selecting it
+    // should not move the grid underneath the pointer.
+    private(set) var displayedMonth: Date
+    // The popover can reuse a partially scrolled month even when the dates
+    // haven't changed. Advance this only for an explicit scroll reset.
+    private(set) var monthJumpID = 0
+    enum Panel { case day, week }
+    enum Layout { case access, settings, month }
+    private(set) var panel: Panel?
+    private(set) var showingSettings = false
+    var layout: Layout {
+        if showingSettings { return .settings }
+        if access != .full { return .access }
+        return .month
+    }
+    var hasPopup: Bool { detail != nil || draft != nil || panel != nil }
+    private var canPresent: Bool { isOpen && layout == .month && store.access == .full }
+    private(set) var pausedDraft: EventDraft?
+    var draft: EventDraft? {
+        didSet {
+            saveIssue = nil
+            guard let draft, !calendar.isDate(selection, inSameDayAs: draft.start) else { return }
+            selection = calendar.startOfDay(for: draft.start)
+            displayedMonth = selection
+            if access == .full, loadedRange != queryRange { refreshMonth() }
+        }
+    }
+    var detail: CalendarEvent?
+
+    init(store: any CalendarClient, calendar: Calendar = .current, now: Date = .now,
+         preferences: UserDefaults? = nil) {
+        let language = preferences?.string(forKey: Self.languageKey).flatMap(AppLanguage.init(rawValue:)) ?? .preferred
+        menuBar = preferences?.data(forKey: Self.menuBarKey).flatMap {
+            try? JSONDecoder().decode(MenuBarPreferences.self, from: $0)
+        } ?? MenuBarPreferences()
+        self.language = language
+        self.store = store
+        self.calendar = language.calendar(from: calendar)
+        self.now = now
+        let day = calendar.startOfDay(for: now)
+        selection = day
+        displayedMonth = day
+        self.preferences = preferences
+        hidden = Set(preferences?.stringArray(forKey: Self.hiddenKey) ?? [])
+        access = store.access
+        store.observeChanges { [weak self] in self?.scheduleRefresh() }
+    }
+
+    private var math: CalendarMath { CalendarMath(calendar: calendar) }
+    var grid: [Date] { math.monthGrid(containing: displayedMonth) }
+    var week: [Date] { math.days(starting: selection, count: 7) }
+    var today: Date { calendar.startOfDay(for: now) }
+    var nextMenuBarEvent: CalendarEvent? {
+        guard menuBar.enabled, access == .full else { return nil }
+        let limit = now.addingTimeInterval(menuBar.leadTime)
+        return upcomingEvents.first { $0.start > now && $0.start <= limit && !hidden.contains($0.calendar.id) }
+    }
+
+    var writable: [CalendarSource] { sources.filter(\.writable) }
+    var allHidden: Bool { !sources.isEmpty && sources.allSatisfy { hidden.contains($0.id) } }
+
+    func events(on day: Date) -> [CalendarEvent] {
+        (grouped[day] ?? []).filter { !hidden.contains($0.calendar.id) }
+    }
+
+    func startTrackingNextEvent() {
+        guard !tracksNextEvent else { return }
+        tracksNextEvent = true
+        refreshUpcoming()
+    }
+
+    func show(now: Date = .now, calendar: Calendar = .current, settings: Bool = false) {
+        closePanel()
+        isOpen = true
+        self.now = now
+        self.calendar = language.calendar(from: calendar)
+        showingSettings = settings
+        selection = today
+        displayedMonth = today
+        monthJumpID &+= 1
+        refresh()
+    }
+
+    func openSettings() {
+        closePanel()
+        showingSettings = true
+    }
+    func closeSettings() { showingSettings = false }
+
+    func closePanel() {
+        pauseDraft()
+        detail = nil
+        panel = nil
+    }
+
+    func toggleWeek() {
+        guard canPresent, draft == nil else { return }
+        detail = nil
+        panel = panel == .week ? nil : .week
+    }
+
+    func hide() {
+        isOpen = false
+        closePanel()
+        if !tracksNextEvent || !menuBar.enabled { changeTask?.cancel() }
+        loadTask?.cancel()
+        isLoading = false
+    }
+
+    func tick(now: Date = .now, calendar: Calendar = .current, forceRefresh: Bool = false) {
+        let calendar = language.calendar(from: calendar)
+        let wasToday = selection == today
+        let newContext = self.calendar != calendar
+        let newDay = today != calendar.startOfDay(for: now)
+        self.now = now
+        guard forceRefresh || newContext || newDay || access != store.access else { return }
+        self.calendar = calendar
+        if wasToday && !hasPopup {
+            selection = today
+            displayedMonth = today
+        } else {
+            selection = calendar.startOfDay(for: selection)
+            displayedMonth = calendar.startOfDay(for: displayedMonth)
+        }
+        refresh()
+    }
+
+    func select(_ day: Date) {
+        moveSelection(to: day, keepVisibleMonth: true)
+    }
+
+    func openDay(_ day: Date) {
+        guard canPresent else { return }
+        select(day)
+        panel = .day
+    }
+
+    func openEvent(_ event: CalendarEvent, on day: Date) {
+        guard canPresent, !hasPopup else { return }
+        // A multi-day event can appear in several cells. Use the clicked
+        // cell's date, even when the event started on a different day.
+        guard calendar.isDate(selection, inSameDayAs: day) else {
+            select(day)
+            return
+        }
+        detail = event
+    }
+
+    func goToToday() {
+        moveSelection(to: today)
+        monthJumpID &+= 1
+    }
+
+    private func moveSelection(to day: Date, keepVisibleMonth: Bool = false) {
+        closePanel()
+        selection = calendar.startOfDay(for: day)
+        // The scrolling document contains the current month and both adjacent
+        // months. Explicit navigation and more distant dates change the page.
+        if !keepVisibleMonth || !isAdjacentMonth(selection) {
+            displayedMonth = selection
+        }
+        if access == .full, loadedRange != queryRange || loadError != nil { refreshMonth() }
+    }
+
+    private func isAdjacentMonth(_ day: Date) -> Bool {
+        guard let from = calendar.dateInterval(of: .month, for: displayedMonth)?.start,
+              let to = calendar.dateInterval(of: .month, for: day)?.start,
+              let distance = calendar.dateComponents([.month], from: from, to: to).month else { return false }
+        return abs(distance) == 1
+    }
+
+    func changeMonth(_ delta: Int) {
+        if let day = calendar.date(byAdding: .month, value: delta, to: displayedMonth) { browse(to: day) }
+    }
+
+    func jump(to day: Date) {
+        browse(to: day)
+        monthJumpID &+= 1
+    }
+
+    func browse(to day: Date) {
+        guard (1...9999).contains(calendar.component(.year, from: day)),
+              calendar.component(.era, from: day) == 1,
+              !calendar.isDate(day, equalTo: displayedMonth, toGranularity: .month) else { return }
+        if draft != nil {
+            displayedMonth = calendar.startOfDay(for: day)
+            refreshMonth()
+        } else {
+            moveSelection(to: day)
+        }
+    }
+
+    func toggle(_ source: CalendarSource) {
+        if !hidden.insert(source.id).inserted { hidden.remove(source.id) }
+        persistFilters()
+    }
+
+    func setAllVisible(_ visible: Bool) {
+        hidden = visible ? [] : Set(sources.map(\.id))
+        persistFilters()
+    }
+
+    private func persistFilters() {
+        preferences?.set(hidden.sorted(), forKey: Self.hiddenKey)
+        if let detail, hidden.contains(detail.calendar.id) { self.detail = nil }
+    }
+
+    func requestAccess() async {
+        guard !requesting else { return }
+        requesting = true
+        defer { requesting = false }
+        do {
+            try await store.requestAccess()
+            refresh()
+        } catch {
+            refresh()
+            loadIssue = error
+        }
+    }
+
+    // Keep the preceding and following pages populated while scrolling. EventKit
+    // still gets a bounded query even for a jump across years.
+    private var queryRange: DateInterval? {
+        let dates = grid
+        guard let first = dates.first, let last = dates.last,
+              let start = calendar.date(byAdding: .day, value: -42, to: first),
+              let end = calendar.date(byAdding: .day, value: 49, to: last) else { return nil }
+        return DateInterval(start: start, end: end)
+    }
+
+    private func scheduleRefresh() {
+        guard isOpen || (tracksNextEvent && menuBar.enabled) else { return }
+        changeTask?.cancel()
+        changeTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
+            self?.refresh()
+        }
+    }
+
+    // Cover every possible lead time until the next local midnight refresh.
+    // The lead is elapsed time even when the local day is 23 or 25 hours.
+    private func refreshUpcoming() {
+        upcomingTask?.cancel()
+        guard tracksNextEvent, menuBar.enabled, store.access == .full,
+              let day = calendar.dateInterval(of: .day, for: now) else {
+            upcomingEvents = []
+            return
+        }
+        let range = DateInterval(start: day.start, end: day.end.addingTimeInterval(MenuBarPreferences.maximumLeadTime))
+        upcomingTask = Task { [weak self, store] in
+            let events = try? await store.events(in: range)
+            guard !Task.isCancelled, let self else { return }
+            guard store.access == .full, let events else {
+                self.upcomingEvents = []
+                return
+            }
+            self.upcomingEvents = events.filter { !$0.isAllDay && $0.start >= range.start && $0.start < range.end }
+                .sorted { $0.start == $1.start ? $0.id < $1.id : $0.start < $1.start }
+        }
+    }
+
+    func refresh() {
+        refreshUpcoming()
+        refreshMonth()
+    }
+
+    private func refreshMonth() {
+        loadTask?.cancel()
+        loadIssue = nil
+        access = store.access
+        guard access == .full else {
+            upcomingTask?.cancel()
+            upcomingEvents = []
+            closePanel()
+            sources = []
+            grouped = [:]
+            loadedRange = nil
+            isLoading = false
+            return
+        }
+        guard isOpen, let range = queryRange else { return }
+        sources = store.calendars()
+        isLoading = true
+        if loadedRange != range {
+            loadedRange = nil
+            grouped = grouped.filter { range.contains($0.key) }
+        }
+        loadTask = Task { [weak self, store, math] in
+            do {
+                let snapshot = try await store.events(in: range)
+                try Task.checkCancellation()
+                guard let self else { return }
+                guard store.access == .full else { self.refresh(); return }
+                let days = math.days(starting: range.start, count: 132)
+                let items = snapshot.map { event in
+                    guard event.title.isEmpty else { return event }
+                    var named = event
+                    named.title = self.language("Untitled event", "无标题日程")
+                    return named
+                }
+                self.grouped = math.grouped(items, in: days)
+                self.loadedRange = range
+                if let detail = self.detail {
+                    self.detail = self.events(on: self.selection).first { $0.id == detail.id }
+                }
+                self.isLoading = false
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                if store.access != .full { self.refresh(); return }
+                self.isLoading = false
+                self.loadIssue = error
+            }
+        }
+    }
+
+    func newEvent(on day: Date) {
+        guard canPresent, draft == nil else { return }
+        let options = writable
+        guard !options.isEmpty else { return }
+        select(day)
+        let defaultID = store.defaultCalendarID
+        let visible = options.filter { !hidden.contains($0.id) }
+        let preferred = visible.first { $0.id == defaultID } ?? visible.first
+            ?? options.first { $0.id == defaultID } ?? options.first
+        saveIssue = nil
+        draft = EventDraft.suggested(on: day, now: now, calendarID: preferred?.id ?? "", calendar: calendar)
+    }
+
+    // Dismissing an empty editor must not replace a typed draft.
+    private func pauseDraft() {
+        guard let draft else { return }
+        if [draft.title, draft.location, draft.notes].contains(where: {
+            !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }) {
+            pausedDraft = draft
+        }
+        self.draft = nil
+    }
+
+    func resumeDraft() {
+        guard canPresent, draft == nil, let pausedDraft else { return }
+        moveSelection(to: pausedDraft.start)
+        self.pausedDraft = nil
+        draft = pausedDraft
+    }
+
+    func cancelDraft() {
+        draft = nil
+        closePanel()
+    }
+
+    func save() {
+        guard let draft, draft.isValid else { return }
+        do {
+            try store.save(draft)
+            if hidden.remove(draft.calendarID) != nil { persistFilters() }
+            cancelDraft()
+            refresh()
+        } catch {
+            saveIssue = error
+            if store.access != .full { refresh() }
+            else { sources = store.calendars() }
+        }
+    }
+}
